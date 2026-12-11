@@ -27,6 +27,7 @@
     scanning: false,
     scannedOnce: false,
     showAll: false,
+    mode: 'paired',        // paired | scan
     selected: null,
     last: store.get('last', null),
     portion: F.clampSec(store.get('portion', 2)),
@@ -124,6 +125,8 @@
     openLocation: function () { window.Android.openLocationSettings(); },
     openAppSettings: function () { window.Android.openAppSettings(); },
     scan: function () { window.Android.startScan(); },
+    paired: function () { try { return JSON.parse(window.Android.getPaired()) || []; } catch (e) { return []; } },
+    btSettings: function () { window.Android.openBluetoothSettings(); },
     stopScan: function () { window.Android.stopScan(); },
     connect: function (a, n) { window.Android.connect(a, n || ''); },
     disconnect: function () { window.Android.disconnect(); },
@@ -180,6 +183,8 @@
         setTimeout(function () { native().onScan('0'); }, 1500);
       },
       stopScan: function () { native().onScan('0'); },
+      paired: function () { return devs.slice(0, 2).map(function (d) { return { address: d.address, name: d.name, rssi: null }; }); },
+      btSettings: function () {},
       connect: function (addr, name) {
         var my = ++token;
         native().onState('connecting', '1/3');
@@ -428,9 +433,21 @@
   /* ======================================================
      Actions
      ====================================================== */
+  function permOk() {
+    return S.mode === 'paired' ? (S.info.connectPerm || S.info.sdk < 31) : (S.info.scanPerm || S.info.sdk < 23);
+  }
+
   function startScan() {
     refreshInfo();
     if (!S.info.btOn) { render(); return; }
+    if (S.mode === 'paired') {
+      S.needLocation = false;
+      S.scanning = false;
+      S.devices = S.info.connectPerm ? TR.paired() : [];
+      S.scannedOnce = true;
+      render();
+      return;
+    }
     S.needLocation = false;
     S.scanning = true;
     TR.scan();
@@ -466,7 +483,7 @@
     S.tab = tab;
     if (tab === 'device' && S.conn === 'idle') {
       refreshInfo();
-      if (!S.scanning && S.info.btOn && (S.info.scanPerm || S.info.sdk < 23) && !S.scannedOnce) startScan();
+      if (!S.scanning && S.info.btOn && permOk() && !S.scannedOnce) startScan();
     }
     render();
   }
@@ -725,18 +742,19 @@
         '<div class="hero" style="padding:28px 20px;gap:14px"><div class="ico" style="width:64px;height:64px;border-radius:22px">' + ic(P.bt, 32, 2) + '</div><div class="center"><h2>Bluetooth is off</h2><p>Turn it on to find the feeder.</p></div></div>' +
         '<div class="grow"></div><button class="btn" data-act="btOn">Turn on Bluetooth</button></main>';
     }
-    if (!info.scanPerm && !connected && !busy) {
+    if (!permOk() && !connected && !busy) {
       return header('Device', chipHtml()) + '<main class="main">' +
         '<div class="hero" style="padding:28px 20px;gap:14px"><div class="ico" style="width:64px;height:64px;border-radius:22px">' + ic(P.bt, 32, 2) + '</div><div class="center"><h2>Allow Bluetooth access</h2><p>' + (info.sdk >= 31 ? 'The app needs the Nearby devices permission to find and talk to the feeder.' : 'Android needs the Location permission to scan for Bluetooth devices. The app does not read your location.') + '</p></div></div>' +
         '<div class="grow"></div><button class="btn" data-act="perm">Allow</button><button class="link" data-act="appset">Open app settings</button></main>';
     }
-    if (S.needLocation && !connected && !busy) {
+    if (S.mode === 'scan' && S.needLocation && !connected && !busy) {
       return header('Device', chipHtml()) + '<main class="main">' +
         '<div class="hero" style="padding:28px 20px;gap:14px"><div class="ico" style="width:64px;height:64px;border-radius:22px">' + ic(P.bt, 32, 2) + '</div><div class="center"><h2>Turn on Location</h2><p>On this Android version, Bluetooth scanning only works while Location is on. The app does not use your position.</p></div></div>' +
         '<div class="grow"></div><button class="btn" data-act="locset">Open Location settings</button><button class="btn ghost" data-act="scan">I turned it on, scan</button></main>';
     }
 
-    var list = S.devices.filter(function (d) { return S.showAll || d.name; }).slice();
+    var paired = S.mode === 'paired';
+    var list = S.devices.filter(function (d) { return paired || S.showAll || d.name; }).slice();
     list.sort(function (a, b) {
       var la = LIKELY.test(a.name) ? 1 : 0, lb2 = LIKELY.test(b.name) ? 1 : 0;
       if (la !== lb2) return lb2 - la;
@@ -745,7 +763,7 @@
     var seen = {};
     list.forEach(function (d) { seen[d.address] = true; });
     var rowsHtml = '';
-    if (S.last && !seen[S.last.address]) {
+    if (!paired && S.last && !seen[S.last.address]) {
       list.unshift({ address: S.last.address, name: S.last.name, rssi: null, lastOnly: true });
     }
     if (!S.selected && S.last) S.selected = S.last.address;
@@ -759,7 +777,9 @@
     }).join('');
     var named = S.devices.filter(function (d) { return d.name; }).length;
     var hidden = S.devices.length - named;
-    var count = S.scanning ? 'Scanning...' : (list.length ? list.length + ' Bluetooth LE device' + (list.length === 1 ? '' : 's') : 'No devices found yet');
+    var count = paired
+      ? (list.length ? list.length + ' paired device' + (list.length === 1 ? '' : 's') : 'No paired devices yet')
+      : (S.scanning ? 'Scanning...' : (list.length ? list.length + ' Bluetooth LE device' + (list.length === 1 ? '' : 's') : 'No devices found yet'));
 
     var bottom, selName = '';
     list.forEach(function (d) { if (d.address === S.selected) selName = d.name || d.address; });
@@ -777,11 +797,16 @@
     }
 
     return header('Device', chipHtml()) + '<main class="main">' +
-      '<div class="row2"><p>' + count + '</p><button class="scanb" data-act="scan"' + (S.scanning || busy ? ' disabled' : '') + '>Scan again</button></div>' +
+      '<div class="row2"><p>' + count + '</p><button class="scanb" data-act="scan"' + (S.scanning || busy ? ' disabled' : '') + '>' + (paired ? 'Refresh' : 'Scan again') + '</button></div>' +
       '<div class="devs">' + rowsHtml + '</div>' +
-      (hidden > 0 ? '<button class="link" data-act="showall">' + (S.showAll ? 'Hide unnamed devices' : 'Show ' + hidden + ' unnamed device' + (hidden === 1 ? '' : 's')) + '</button>' : '') +
+      (!paired && hidden > 0 ? '<button class="link" data-act="showall">' + (S.showAll ? 'Hide unnamed devices' : 'Show ' + hidden + ' unnamed device' + (hidden === 1 ? '' : 's')) + '</button>' : '') +
       status +
-      (connected ? '' : '<div class="note">' + ic(P.info, 22, 2) + '<span>Do not pair the module in your phone\'s Bluetooth settings. Scan here and connect directly. If the link drops, the app reconnects by itself. HC-05 and HC-06 are not Bluetooth LE and will not appear. Use HM-10, AT-09, CC41 or JDY-08.</span></div>') +
+      (connected ? '' : (paired
+        ? '<div class="note">' + ic(P.info, 22, 2) + '<span>First pair the feeder module in your phone\'s Bluetooth settings, then come back and choose it here. If the link drops, the app reconnects by itself. HC-05 and HC-06 are not Bluetooth LE and will not work. Use HM-10, AT-09, CC41 or JDY-08.</span></div>' +
+          '<button class="btn ghost" data-act="btset">Open Bluetooth settings</button>' +
+          '<button class="link" data-act="modescan">Module not in the list? Search nearby</button>'
+        : '<div class="note">' + ic(P.info, 22, 2) + '<span>Searching nearby Bluetooth LE devices. Some modules cannot be paired, so you can connect to them directly from here.</span></div>' +
+          '<button class="link" data-act="modepaired">Back to paired devices</button>')) +
       '<div class="grow"></div><div class="stick">' + bottom + '</div></main>';
   }
 
@@ -856,6 +881,9 @@
       case 'closesheet': S.sheet = null; render(); break;
       case 'addok': addFromSheet(); break;
       case 'scan': startScan(); break;
+      case 'btset': TR.btSettings(); break;
+      case 'modescan': S.mode = 'scan'; S.devices = []; S.scannedOnce = false; startScan(); break;
+      case 'modepaired': S.mode = 'paired'; S.devices = []; S.scannedOnce = false; startScan(); break;
       case 'showall': S.showAll = !S.showAll; render(); break;
       case 'pick': S.selected = v; render(); break;
       case 'conn': {
@@ -899,7 +927,7 @@
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') {
       refreshInfo();
-      if (S.tab === 'device' && S.conn === 'idle' && S.info.btOn && S.info.scanPerm && !S.scanning && !S.sheet) startScan();
+      if (S.tab === 'device' && S.conn === 'idle' && S.info.btOn && permOk() && !S.scanning && !S.sheet) startScan();
       else render();
     }
   });

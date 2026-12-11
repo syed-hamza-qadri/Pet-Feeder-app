@@ -32,11 +32,11 @@ The firmware talks to the module at 9600 baud with SoftwareSerial.
 
 The module must be **Bluetooth LE**: HM-10, AT-09, CC41, JDY-08 and similar (they all use the FFE1 characteristic, which the app prefers). HC-05 and HC-06 are classic Bluetooth and cannot be found by this app. The comment at the top of `pet_feeder.ino` says HC-05, but the desktop program and this app both expect a BLE module.
 
-Do not pair the module in the phone's Bluetooth settings. Scan and connect inside the app.
+Pair the module in the phone's Bluetooth settings first. The Device tab then lists only the paired devices. If a module cannot be paired, use "Module not in the list? Search nearby" to scan and connect directly.
 
 ## How the connection works (and why it should not fail like before)
 
-- Scans with the BLE scanner for 6 seconds and lists the nearby modules.
+- Lists the paired devices. The nearby scan (6 seconds, BLE scanner) is a fallback behind a link.
 - Asks for the right permissions first (`BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT` on Android 12+, Location on Android 11 and older). If Bluetooth or Location is off, the app shows a screen that says so, with a button.
 - Connects with up to 3 tries of 15 seconds each. A failed try closes the old Bluetooth handle completely before the next one, which avoids the classic "connects only on the second try" problem.
 - Writes the preferred characteristic (FFE1 first), write without response when the module supports it, in 20 byte pieces with a 60 ms gap.

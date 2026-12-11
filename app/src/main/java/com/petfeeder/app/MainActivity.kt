@@ -660,6 +660,32 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun getPaired(): String {
+            val arr = JSONArray()
+            if (!has(connectPerms())) return arr.toString()
+            try {
+                val list = adapter()?.bondedDevices ?: emptySet()
+                list.filter { it.type != BluetoothDevice.DEVICE_TYPE_CLASSIC }
+                    .sortedBy { it.name ?: "" }
+                    .forEach { b ->
+                        val o = JSONObject()
+                        o.put("address", b.address)
+                        o.put("name", b.name ?: "")
+                        arr.put(o)
+                    }
+            } catch (_: SecurityException) {}
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun openBluetoothSettings() {
+            main.post {
+                try { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
         fun startScan() {
             main.post { withPerms(scanPerms()) { doScan() } }
         }
