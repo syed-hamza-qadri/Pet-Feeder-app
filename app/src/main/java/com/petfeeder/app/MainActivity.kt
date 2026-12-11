@@ -46,7 +46,7 @@ class MainActivity : Activity() {
 
     private enum class Phase { IDLE, CONNECTING, DISCOVERING, READY }
 
-    private class Dev(val name: String, var rssi: Int)
+    private class Dev(var name: String, var rssi: Int)
 
     private lateinit var webView: WebView
     private val main = Handler(Looper.getMainLooper())
@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var scanner: BluetoothLeScanner? = null
     private var scanning = false
     private val found = LinkedHashMap<String, Dev>()
+    private val knownNames = HashMap<String, String>()
     private var lastScanEmit = 0L
     private val scanStopRun = Runnable { stopScan(true) }
 
@@ -214,8 +215,14 @@ class MainActivity : Activity() {
             if (name.isEmpty()) {
                 try { name = result.device.name ?: "" } catch (_: SecurityException) {}
             }
+            if (name.isNotEmpty()) knownNames[addr] = name else name = knownNames[addr] ?: ""
             val d = found[addr]
-            if (d == null) found[addr] = Dev(name, result.rssi) else d.rssi = result.rssi
+            if (d == null) {
+                found[addr] = Dev(name, result.rssi)
+            } else {
+                d.rssi = result.rssi
+                if (name.isNotEmpty()) d.name = name
+            }
             val now = System.currentTimeMillis()
             if (now - lastScanEmit > 350) {
                 lastScanEmit = now
@@ -260,6 +267,12 @@ class MainActivity : Activity() {
         }
         stopScan(false)
         found.clear()
+        try {
+            a.bondedDevices?.forEach { b ->
+                val bn = b.name ?: ""
+                if (bn.isNotEmpty()) knownNames[b.address] = bn
+            }
+        } catch (_: SecurityException) {}
         scanner = sc
         try {
             val s = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
